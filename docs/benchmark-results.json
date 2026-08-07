@@ -1,0 +1,114 @@
+{
+  "backend": "python",
+  "suites": {
+    "batch": [
+      {
+        "objects": 50,
+        "median_s": 0.089379,
+        "objects_per_s": 559.4
+      },
+      {
+        "objects": 200,
+        "median_s": 0.417198,
+        "objects_per_s": 479.4
+      }
+    ],
+    "codecs": [
+      {
+        "algorithm": "zstd",
+        "compression_ratio": 2.499,
+        "compress_mb_per_s": 386.98,
+        "decompress_mb_per_s": 1044.25,
+        "compressed_bytes": 1678589
+      },
+      {
+        "algorithm": "lz4",
+        "compression_ratio": 2.483,
+        "compress_mb_per_s": 1323.23,
+        "decompress_mb_per_s": 824.42,
+        "compressed_bytes": 1689129
+      },
+      {
+        "algorithm": "brotli",
+        "compression_ratio": 2.5,
+        "compress_mb_per_s": 70.34,
+        "decompress_mb_per_s": 178.79,
+        "compressed_bytes": 1677803
+      },
+      {
+        "algorithm": "gzip",
+        "compression_ratio": 2.487,
+        "compress_mb_per_s": 44.96,
+        "decompress_mb_per_s": 458.0,
+        "compressed_bytes": 1686486
+      },
+      {
+        "algorithm": "lzma",
+        "compression_ratio": 2.498,
+        "compress_mb_per_s": 6.52,
+        "decompress_mb_per_s": 177.28,
+        "compressed_bytes": 1679156
+      },
+      {
+        "algorithm": "snappy",
+        "compression_ratio": 2.333,
+        "compress_mb_per_s": 1878.99,
+        "decompress_mb_per_s": 1037.83,
+        "compressed_bytes": 1797503
+      },
+      {
+        "algorithm": "blosc2",
+        "compression_ratio": 2.491,
+        "compress_mb_per_s": 1284.03,
+        "decompress_mb_per_s": 1846.3,
+        "compressed_bytes": 1683707
+      }
+    ],
+    "round_trip": [
+      {
+        "payload_mb": 0.1,
+        "store_median_s": 0.06414,
+        "store_mb_per_s": 1.56,
+        "retrieve_median_s": 0.001396,
+        "retrieve_mb_per_s": 71.61,
+        "stored_bytes": 52874,
+        "compression_ratio": 1.983,
+        "algorithm": "zlib",
+        "verified": true
+      },
+      {
+        "payload_mb": 1.0,
+        "store_median_s": 0.447615,
+        "store_mb_per_s": 2.23,
+        "retrieve_median_s": 0.009929,
+        "retrieve_mb_per_s": 100.72,
+        "stored_bytes": 525396,
+        "compression_ratio": 1.996,
+        "algorithm": "lzma",
+        "verified": true
+      },
+      {
+        "payload_mb": 5.0,
+        "store_median_s": 2.938825,
+        "store_mb_per_s": 1.7,
+        "retrieve_median_s": 0.04469,
+        "retrieve_mb_per_s": 111.88,
+        "stored_bytes": 2622968,
+        "compression_ratio": 1.999,
+        "algorithm": "lzma",
+        "verified": true
+      },
+      {
+        "payload_mb": 10.0,
+        "store_median_s": 6.298109,
+        "store_mb_per_s": 1.59,
+        "retrieve_median_s": 0.070986,
+        "retrieve_mb_per_s": 140.87,
+        "stored_bytes": 5244900,
+        "compression_ratio": 1.999,
+        "algorithm": "lzma",
+        "verified": true
+      }
+    ]
+  }
+}

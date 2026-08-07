@@ -1,0 +1,107 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiered-storage-engine"
+version = "0.1.0"
+description = "Hot/warm/cold tiered object storage with adaptive compression, a Rust core and a FastAPI control plane"
+authors = [{ name = "Daniel S. E. Hill" }]
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Rust",
+    "Topic :: Database",
+    "Topic :: System :: Archiving :: Compression",
+]
+
+# The storage engine itself (rust_storage_core / storage_core) runs on the
+# standard library alone. Everything below belongs to a specific subsystem.
+dependencies = []
+
+[project.optional-dependencies]
+# control_plane/
+api = [
+    "fastapi>=0.100.0",
+    "uvicorn[standard]>=0.23.0",
+    "pydantic>=2.0.0",
+    "python-multipart>=0.0.6",
+]
+
+# parallel_compression_optimizer.py
+compression = [
+    "zstandard>=0.21.0",
+    "lz4>=4.3.0",
+    "brotli>=1.0.9",
+    "python-snappy>=0.6.1",
+    "blosc2>=2.0.0",
+    "numpy>=1.24.0",
+]
+
+# adaptive_tier_management.py
+tiering = [
+    "scikit-learn>=1.3.0",
+    "numpy>=1.24.0",
+    "pandas>=2.0.0",
+    "joblib>=1.3.0",
+]
+
+# monitoring/performance_monitor.py
+monitoring = ["psutil>=5.9.0", "numpy>=1.24.0"]
+
+# storage_manager.py
+manager = ["aiofiles>=23.0.0"]
+
+dev = [
+    "pytest>=7.4.0",
+    "httpx>=0.24.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+]
+
+all = [
+    "tiered-storage-engine[api,compression,tiering,monitoring,manager,dev]",
+]
+
+[tool.setuptools]
+py-modules = [
+    "storage_core",
+    "rust_storage_core",
+    "storage_manager",
+    "adaptive_tier_management",
+    "parallel_compression_optimizer",
+]
+
+[tool.setuptools.packages.find]
+include = ["control_plane*", "monitoring*"]
+
+# Used only when building the optional Rust extension:
+#   maturin develop --manifest-path rust_core/Cargo.toml --features python-bindings
+[tool.maturin]
+module-name = "rust_storage_core"
+manifest-path = "rust_core/Cargo.toml"
+features = ["python-bindings"]
+
+[tool.black]
+line-length = 88
+target-version = ["py39"]
+
+[tool.ruff]
+line-length = 88
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+addopts = ["--strict-markers", "--disable-warnings"]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+]

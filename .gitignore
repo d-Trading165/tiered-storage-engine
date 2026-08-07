@@ -1,0 +1,78 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing / coverage
+.pytest_cache/
+.benchmarks/
+.tox/
+.nox/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+
+# Type checkers / linters
+.mypy_cache/
+.ruff_cache/
+.dmypy.json
+
+# Rust
+target/
+Cargo.lock
+**/*.rs.bk
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+api_keys*.json
+secrets.json
+credentials.json
+
+# Storage engine runtime output
+storage/
+storage_data/
+*.joblib
+benchmark_results/
+*_results.json
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+logs/
+
+# Editors / IDEs
+.vscode/
+.idea/
+.claude/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Node (not used, kept as a guard)
+node_modules/
