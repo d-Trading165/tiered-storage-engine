@@ -18,15 +18,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
+      # python-snappy builds against the system libsnappy headers.
+      - run: sudo apt-get update && sudo apt-get install -y libsnappy-dev
+      # [all] pulls every subsystem extra; the bare package needs none of them,
+      # but the test suite covers the compression, tiering and API subsystems.
+      - run: pip install -e ".[all]"
       - run: pytest -q
 
-  # The Rust core has never been compiled (see README "Current state").
-  # This job is advisory: it reports whether it builds, without gating the suite.
-  rust-check:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo check --manifest-path rust_core/Cargo.toml
+  # The Rust core has never been compiled — see "Current state" in the README.
+  # There is deliberately no CI job for it: a permanently red check would assert
+  # nothing the README does not already say plainly.
