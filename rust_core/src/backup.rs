@@ -21,7 +21,7 @@ impl BackupManager {
     /// Create new backup manager
     pub async fn new(config: Arc<StorageConfig>) -> StorageResult<Self> {
         let backup_destinations = Self::initialize_destinations(&config).await?;
-        let max_concurrent = config.backup.max_concurrent_backups;
+        let max_concurrent = config.backup.parallel_jobs.max(1);
         
         Ok(Self {
             config,
@@ -64,9 +64,7 @@ impl BackupManager {
         
         let destination = self.backup_destinations
             .get(destination_name)
-            .ok_or_else(|| StorageError::BackupError {
-                message: format!("Unknown backup destination: {}", destination_name),
-            })?;
+            .ok_or_else(|| StorageError::Backup(format!("Unknown backup destination: {}", destination_name)))?;
 
         let backup_id = Uuid::new_v4();
         let start_time = Instant::now();
@@ -134,9 +132,7 @@ impl BackupManager {
 
         let destination = self.backup_destinations
             .get(destination_name)
-            .ok_or_else(|| StorageError::BackupError {
-                message: format!("Unknown backup destination: {}", destination_name),
-            })?;
+            .ok_or_else(|| StorageError::Backup(format!("Unknown backup destination: {}", destination_name)))?;
 
         let backup_id = Uuid::new_v4();
         let start_time = Instant::now();
@@ -211,17 +207,13 @@ impl BackupManager {
             let history = self.backup_history.read().await;
             history.get(&backup_to_use)
                 .cloned()
-                .ok_or_else(|| StorageError::BackupError {
-                    message: format!("Backup not found: {}", backup_to_use),
-                })?
+                .ok_or_else(|| StorageError::Backup(format!("Backup not found: {}", backup_to_use)))?
         };
 
         // Get destination
         let destination = self.backup_destinations
             .get(&backup_record.destination)
-            .ok_or_else(|| StorageError::BackupError {
-                message: format!("Backup destination not found: {}", backup_record.destination),
-            })?;
+            .ok_or_else(|| StorageError::Backup(format!("Backup destination not found: {}", backup_record.destination)))?;
 
         // Perform restore
         let restored_path = self.perform_file_restore(
@@ -250,17 +242,13 @@ impl BackupManager {
             let history = self.backup_history.read().await;
             history.get(&backup_id)
                 .cloned()
-                .ok_or_else(|| StorageError::BackupError {
-                    message: format!("Backup not found: {}", backup_id),
-                })?
+                .ok_or_else(|| StorageError::Backup(format!("Backup not found: {}", backup_id)))?
         };
 
         // Get destination
         let destination = self.backup_destinations
             .get(&backup_record.destination)
-            .ok_or_else(|| StorageError::BackupError {
-                message: format!("Backup destination not found: {}", backup_record.destination),
-            })?;
+            .ok_or_else(|| StorageError::Backup(format!("Backup destination not found: {}", backup_record.destination)))?;
 
         // Perform restore
         let result = self.perform_backup_restore(
@@ -289,17 +277,13 @@ impl BackupManager {
             let history = self.backup_history.read().await;
             history.get(&backup_id)
                 .cloned()
-                .ok_or_else(|| StorageError::BackupError {
-                    message: format!("Backup not found: {}", backup_id),
-                })?
+                .ok_or_else(|| StorageError::Backup(format!("Backup not found: {}", backup_id)))?
         };
 
         // Get destination
         let destination = self.backup_destinations
             .get(&backup_record.destination)
-            .ok_or_else(|| StorageError::BackupError {
-                message: format!("Backup destination not found: {}", backup_record.destination),
-            })?;
+            .ok_or_else(|| StorageError::Backup(format!("Backup destination not found: {}", backup_record.destination)))?;
 
         // Perform verification
         let result = self.perform_backup_verification(destination, backup_id).await?;
@@ -337,9 +321,7 @@ impl BackupManager {
             info!("Backup cancelled: {}", backup_id);
             Ok(())
         } else {
-            Err(StorageError::BackupError {
-                message: format!("Backup not active or not found: {}", backup_id),
-            })
+            Err(StorageError::Backup(format!("Backup not active or not found: {}", backup_id)))
         }
     }
 
@@ -349,7 +331,7 @@ impl BackupManager {
         info!("Starting backup cleanup");
 
         let mut result = CleanupResult::default();
-        let retention_days = self.config.backup.retention_days;
+        let retention_days = self.config.backup.retention.daily_retention_days;
         let cutoff_date = chrono::Utc::now() - chrono::Duration::days(retention_days as i64);
 
         let history = self.backup_history.read().await;
@@ -430,7 +412,7 @@ impl BackupManager {
 
         for dest_config in &config.backup.destinations {
             let destination = BackupDestination::new(dest_config.clone()).await?;
-            destinations.insert(dest_config.name.clone(), destination);
+            destinations.insert(dest_config.name(), destination);
         }
 
         Ok(destinations)
@@ -448,13 +430,11 @@ impl BackupManager {
         
         // Acquire semaphore permit
         let _permit = self.semaphore.acquire().await.map_err(|_| {
-            StorageError::BackupError {
-                message: "Failed to acquire backup semaphore".to_string(),
-            }
+            StorageError::Backup("Failed to acquire backup semaphore".to_string())
         })?;
 
         // Process files in parallel batches
-        let batch_size = self.config.backup.max_concurrent_backups.min(10);
+        let batch_size = self.config.backup.parallel_jobs.clamp(1, 10);
         for batch in all_files.chunks(batch_size) {
             let backup_tasks: Vec<_> = batch
                 .iter()
@@ -499,9 +479,7 @@ impl BackupManager {
         
         // Acquire semaphore permit
         let _permit = self.semaphore.acquire().await.map_err(|_| {
-            StorageError::BackupError {
-                message: "Failed to acquire backup semaphore".to_string(),
-            }
+            StorageError::Backup("Failed to acquire backup semaphore".to_string())
         })?;
 
         // Process files in parallel
@@ -649,9 +627,7 @@ impl BackupManager {
             }
         }
 
-        Err(StorageError::BackupError {
-            message: format!("No backup found containing file: {}", file_path.display()),
-        })
+        Err(StorageError::Backup(format!("No backup found containing file: {}", file_path.display())))
     }
 
     async fn delete_backup(&self, backup_id: Uuid) -> StorageResult<u64> {
@@ -659,17 +635,13 @@ impl BackupManager {
         let backup_record = {
             let mut history = self.backup_history.write().await;
             history.remove(&backup_id)
-                .ok_or_else(|| StorageError::BackupError {
-                    message: format!("Backup not found: {}", backup_id),
-                })?
+                .ok_or_else(|| StorageError::Backup(format!("Backup not found: {}", backup_id)))?
         };
 
         // Get destination and delete
         let destination = self.backup_destinations
             .get(&backup_record.destination)
-            .ok_or_else(|| StorageError::BackupError {
-                message: format!("Backup destination not found: {}", backup_record.destination),
-            })?;
+            .ok_or_else(|| StorageError::Backup(format!("Backup destination not found: {}", backup_record.destination)))?;
 
         let deleted_size = destination.delete_backup(backup_id).await?;
         
@@ -678,8 +650,8 @@ impl BackupManager {
     }
 
     async fn start_scheduled_backup_task(&self) -> StorageResult<()> {
-        let interval_hours = self.config.backup.backup_interval_hours;
-        info!("Starting scheduled backup task with interval: {} hours", interval_hours);
+        let schedule = &self.config.backup.schedule;
+        info!("Starting scheduled backup task with schedule: {}", schedule);
         
         // In a real implementation, you'd spawn a background task here
         // tokio::spawn(async move { ... });
@@ -709,8 +681,10 @@ impl BackupDestination {
     }
 
     pub async fn verify_access(&self) -> StorageResult<()> {
-        // Verify that the destination is accessible
-        tokio::fs::create_dir_all(&self.config.path).await?;
+        // Only local destinations can be checked here; remote ones are not implemented.
+        if let crate::config::BackupDestination::Local { path } = &self.config {
+            tokio::fs::create_dir_all(path).await?;
+        }
         Ok(())
     }
 
@@ -811,7 +785,7 @@ pub struct CleanupResult {
     pub errors: Vec<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct BackupStatistics {
     pub total_backups: usize,
     pub active_backups: usize,
@@ -822,7 +796,7 @@ pub struct BackupStatistics {
     pub destination_stats: HashMap<String, DestinationStats>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct DestinationStats {
     pub backup_count: usize,
     pub total_size: u64,

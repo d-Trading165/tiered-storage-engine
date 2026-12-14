@@ -186,6 +186,19 @@ pub enum BackupDestination {
     NetworkShare { host: String, share: String, username: String, password: String },
 }
 
+impl BackupDestination {
+    /// Name a destination is registered and looked up under
+    pub fn name(&self) -> String {
+        match self {
+            BackupDestination::Local { path } => format!("local:{}", path.display()),
+            BackupDestination::S3 { bucket, .. } => format!("s3:{}", bucket),
+            BackupDestination::Azure { account, container, .. } => format!("azure:{}/{}", account, container),
+            BackupDestination::GoogleCloud { bucket, .. } => format!("gcs:{}", bucket),
+            BackupDestination::NetworkShare { host, share, .. } => format!("share:{}/{}", host, share),
+        }
+    }
+}
+
 /// Backup retention policy
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetentionPolicy {
@@ -230,6 +243,9 @@ pub struct CompressionConfig {
     
     /// File types to exclude from compression
     pub exclude_extensions: Vec<String>,
+
+    /// Pick an algorithm per payload instead of always using `algorithm`
+    pub auto_select_algorithm: bool,
 }
 
 impl Default for CompressionConfig {
@@ -254,6 +270,7 @@ impl Default for CompressionConfig {
                 "png".to_string(),
                 "webp".to_string(),
             ],
+            auto_select_algorithm: true,
         }
     }
 }
@@ -284,6 +301,21 @@ pub struct EncryptionConfig {
     
     /// Minimum file size to encrypt (bytes)
     pub min_file_size: u64,
+
+    /// Generate an RSA keypair for asymmetric encryption
+    pub asymmetric_enabled: bool,
+
+    /// RSA key size in bits
+    pub rsa_key_size: usize,
+
+    /// Pre-derive and cache commonly used keys
+    pub key_caching_enabled: bool,
+
+    /// Schedule periodic key rotation
+    pub key_rotation_enabled: bool,
+
+    /// Days between key rotations
+    pub key_rotation_interval_days: u32,
 }
 
 impl Default for EncryptionConfig {
@@ -299,6 +331,11 @@ impl Default for EncryptionConfig {
                 "pfx".to_string(),
             ],
             min_file_size: 0,
+            asymmetric_enabled: false,
+            rsa_key_size: 2048,
+            key_caching_enabled: true,
+            key_rotation_enabled: false,
+            key_rotation_interval_days: 90,
         }
     }
 }

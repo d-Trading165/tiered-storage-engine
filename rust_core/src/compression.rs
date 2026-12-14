@@ -101,13 +101,11 @@ impl CompressionManager {
 
         // Verify decompressed size matches expected
         if decompressed.len() != compressed_data.original_size {
-            return Err(StorageError::CompressionError {
-                message: format!(
+            return Err(StorageError::Compression(format!(
                     "Decompressed size mismatch: expected {}, got {}",
                     compressed_data.original_size,
                     decompressed.len()
-                ),
-            });
+                )));
         }
 
         debug!(
@@ -143,6 +141,7 @@ impl CompressionManager {
             .collect();
 
         let compressed_chunks = compressed_chunks?;
+        let chunk_count = compressed_chunks.len();
         let total_compressed_size: usize = compressed_chunks.iter().map(|c| c.len()).sum();
         let compression_time = start_time.elapsed();
 
@@ -173,7 +172,7 @@ impl CompressionManager {
 
         debug!(
             "Data compressed in {} chunks with {:?}: {} -> {} bytes (ratio: {:.2})",
-            compressed_chunks.len(),
+            chunk_count,
             compression_to_use,
             original_size,
             total_compressed_size,
@@ -210,13 +209,11 @@ impl CompressionManager {
 
         // Verify total size
         if result.len() != chunked_data.original_size {
-            return Err(StorageError::CompressionError {
-                message: format!(
+            return Err(StorageError::Compression(format!(
                     "Decompressed size mismatch: expected {}, got {}",
                     chunked_data.original_size,
                     result.len()
-                ),
-            });
+                )));
         }
 
         debug!(
@@ -370,54 +367,41 @@ impl CompressionManager {
     // Private compression implementations
 
     async fn compress_zstd(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
-        let level = self.config.compression.zstd.compression_level;
+        let level = self.config.compression.level;
+        let data = data.to_vec();
         
         tokio::task::spawn_blocking(move || {
-            zstd::bulk::compress(data, level)
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Zstd compression failed: {}", e),
-                })
+            zstd::bulk::compress(&data, level)
+                .map_err(|e| StorageError::Compression(format!("Zstd compression failed: {}", e)))
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("Zstd compression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("Zstd compression task failed: {}", e)))?
     }
 
     async fn decompress_zstd(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
         let data = data.to_vec();
         tokio::task::spawn_blocking(move || {
             zstd::bulk::decompress(&data, 1024 * 1024 * 64) // 64MB max
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Zstd decompression failed: {}", e),
-                })
+                .map_err(|e| StorageError::Compression(format!("Zstd decompression failed: {}", e)))
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("Zstd decompression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("Zstd decompression task failed: {}", e)))?
     }
 
     async fn compress_gzip(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
-        let level = self.config.compression.gzip.compression_level;
+        let level = self.config.compression.level.clamp(0, 9) as u32;
         let data = data.to_vec();
         
         tokio::task::spawn_blocking(move || {
             use std::io::Write;
             let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level));
             encoder.write_all(&data)
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Gzip compression write failed: {}", e),
-                })?;
+                .map_err(|e| StorageError::Compression(format!("Gzip compression write failed: {}", e)))?;
             encoder.finish()
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Gzip compression finish failed: {}", e),
-                })
+                .map_err(|e| StorageError::Compression(format!("Gzip compression finish failed: {}", e)))
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("Gzip compression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("Gzip compression task failed: {}", e)))?
     }
 
     async fn decompress_gzip(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
@@ -428,15 +412,11 @@ impl CompressionManager {
             let mut decoder = flate2::read::GzDecoder::new(&data[..]);
             let mut result = Vec::new();
             decoder.read_to_end(&mut result)
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Gzip decompression failed: {}", e),
-                })?;
+                .map_err(|e| StorageError::Compression(format!("Gzip decompression failed: {}", e)))?;
             Ok(result)
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("Gzip decompression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("Gzip decompression task failed: {}", e)))?
     }
 
     async fn compress_lz4(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
@@ -446,9 +426,7 @@ impl CompressionManager {
             lz4_flex::compress(&data)
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("LZ4 compression task failed: {}", e),
-        })
+        .map_err(|e| StorageError::Compression(format!("LZ4 compression task failed: {}", e)))
     }
 
     async fn decompress_lz4(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
@@ -456,19 +434,15 @@ impl CompressionManager {
         
         tokio::task::spawn_blocking(move || {
             lz4_flex::decompress(&data, 1024 * 1024 * 64) // 64MB max
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("LZ4 decompression failed: {}", e),
-                })
+                .map_err(|e| StorageError::Compression(format!("LZ4 decompression failed: {}", e)))
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("LZ4 decompression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("LZ4 decompression task failed: {}", e)))?
     }
 
     async fn compress_brotli(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
-        let quality = self.config.compression.brotli.quality;
-        let window_size = self.config.compression.brotli.window_size;
+        let quality = self.config.compression.level.clamp(0, 11);
+        let window_size = 22; // brotli's default window (lgwin)
         let data = data.to_vec();
         
         tokio::task::spawn_blocking(move || {
@@ -480,15 +454,11 @@ impl CompressionManager {
             };
             
             brotli::BrotliCompress(&mut &data[..], &mut result, &params)
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Brotli compression failed: {}", e),
-                })?;
+                .map_err(|e| StorageError::Compression(format!("Brotli compression failed: {}", e)))?;
             Ok(result)
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("Brotli compression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("Brotli compression task failed: {}", e)))?
     }
 
     async fn decompress_brotli(&self, data: &[u8]) -> StorageResult<Vec<u8>> {
@@ -497,15 +467,11 @@ impl CompressionManager {
         tokio::task::spawn_blocking(move || {
             let mut result = Vec::new();
             brotli::BrotliDecompress(&mut &data[..], &mut result)
-                .map_err(|e| StorageError::CompressionError {
-                    message: format!("Brotli decompression failed: {}", e),
-                })?;
+                .map_err(|e| StorageError::Compression(format!("Brotli decompression failed: {}", e)))?;
             Ok(result)
         })
         .await
-        .map_err(|e| StorageError::CompressionError {
-            message: format!("Brotli decompression task failed: {}", e),
-        })?
+        .map_err(|e| StorageError::Compression(format!("Brotli decompression task failed: {}", e)))?
     }
 
     // Synchronous versions for parallel processing
@@ -513,16 +479,12 @@ impl CompressionManager {
         match compression_type {
             CompressionType::None => Ok(data.to_vec()),
             CompressionType::Zstd => {
-                let level = self.config.compression.zstd.compression_level;
+                let level = self.config.compression.level;
                 zstd::bulk::compress(data, level)
-                    .map_err(|e| StorageError::CompressionError {
-                        message: format!("Zstd chunk compression failed: {}", e),
-                    })
+                    .map_err(|e| StorageError::Compression(format!("Zstd chunk compression failed: {}", e)))
             }
             CompressionType::Lz4 => Ok(lz4_flex::compress(data)),
-            _ => Err(StorageError::CompressionError {
-                message: format!("Compression type {:?} not supported for chunked processing", compression_type),
-            }),
+            _ => Err(StorageError::Compression(format!("Compression type {:?} not supported for chunked processing", compression_type))),
         }
     }
 
@@ -531,19 +493,13 @@ impl CompressionManager {
             CompressionType::None => Ok(data.to_vec()),
             CompressionType::Zstd => {
                 zstd::bulk::decompress(data, 1024 * 1024 * 16) // 16MB max per chunk
-                    .map_err(|e| StorageError::CompressionError {
-                        message: format!("Zstd chunk decompression failed: {}", e),
-                    })
+                    .map_err(|e| StorageError::Compression(format!("Zstd chunk decompression failed: {}", e)))
             }
             CompressionType::Lz4 => {
                 lz4_flex::decompress(data, 1024 * 1024 * 16) // 16MB max per chunk
-                    .map_err(|e| StorageError::CompressionError {
-                        message: format!("LZ4 chunk decompression failed: {}", e),
-                    })
+                    .map_err(|e| StorageError::Compression(format!("LZ4 chunk decompression failed: {}", e)))
             }
-            _ => Err(StorageError::CompressionError {
-                message: format!("Compression type {:?} not supported for chunked processing", compression_type),
-            }),
+            _ => Err(StorageError::Compression(format!("Compression type {:?} not supported for chunked processing", compression_type))),
         }
     }
 
@@ -551,7 +507,12 @@ impl CompressionManager {
 
     fn determine_optimal_compression(&self, data: &[u8]) -> CompressionType {
         if !self.config.compression.auto_select_algorithm {
-            return self.config.compression.default_algorithm;
+            return match self.config.compression.algorithm {
+                crate::config::CompressionAlgorithm::Zstd => CompressionType::Zstd,
+                crate::config::CompressionAlgorithm::Gzip => CompressionType::Gzip,
+                crate::config::CompressionAlgorithm::Lz4 => CompressionType::Lz4,
+                crate::config::CompressionAlgorithm::Brotli => CompressionType::Brotli,
+            };
         }
 
         let analysis = self.analyze_data_for_compression(data);

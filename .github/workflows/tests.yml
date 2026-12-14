@@ -25,6 +25,5 @@ jobs:
       - run: pip install -e ".[all]"
       - run: pytest -q
 
-  # The Rust core has never been compiled — see "Current state" in the README.
-  # There is deliberately no CI job for it: a permanently red check would assert
-  # nothing the README does not already say plainly.
+  # The Rust core builds and passes `cargo test` locally, but has no CI job yet —
+  # see "Current state" in the README.

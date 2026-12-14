@@ -6,7 +6,7 @@ use aes_gcm::{
 };
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::{rand_core::RngCore, SaltString}};
 use blake3::Hasher;
-use rsa::{RsaPrivateKey, RsaPublicKey, Oaep, sha2::Sha256};
+use rsa::{RsaPrivateKey, RsaPublicKey, Oaep, sha2::Sha256, pkcs1::EncodeRsaPrivateKey};
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
 use rand::rngs::OsRng as RandOsRng;
 use tracing::{debug, instrument, warn};
@@ -35,7 +35,7 @@ impl CryptoManager {
             MasterKey::generate()?
         };
 
-        let key_derivation = KeyDerivation::new(&config.encryption.algorithm)?;
+        let key_derivation = KeyDerivation::new(&format!("{:?}", config.encryption.algorithm))?;
         
         // Generate RSA keypair if asymmetric encryption is enabled
         let rsa_keypair = if config.encryption.asymmetric_enabled {
@@ -78,6 +78,7 @@ impl CryptoManager {
         data: &[u8],
         context: &str,
     ) -> StorageResult<EncryptedData> {
+        let metadata = self.create_encryption_metadata(context);
         let key = self.get_or_derive_key(context).await?;
         
         let cipher = Aes256Gcm::new(&key.key);
@@ -85,16 +86,14 @@ impl CryptoManager {
         
         let ciphertext = cipher
             .encrypt(&nonce, data)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Encryption failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Encryption failed: {}", e)))?;
 
         let encrypted = EncryptedData {
             ciphertext,
             nonce: nonce.to_vec(),
             key_id: key.id.clone(),
             algorithm: EncryptionAlgorithm::Aes256Gcm,
-            metadata: self.create_encryption_metadata(context),
+            metadata,
         };
 
         debug!("Data encrypted successfully with key: {}", key.id);
@@ -114,9 +113,7 @@ impl CryptoManager {
         
         let plaintext = cipher
             .decrypt(nonce, encrypted_data.ciphertext.as_ref())
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Decryption failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Decryption failed: {}", e)))?;
 
         debug!("Data decrypted successfully with key: {}", encrypted_data.key_id);
         Ok(plaintext)
@@ -130,6 +127,7 @@ impl CryptoManager {
         context: &str,
         chunk_size: usize,
     ) -> StorageResult<ChunkedEncryptedData> {
+        let metadata = self.create_encryption_metadata(context);
         let key = self.get_or_derive_key(context).await?;
         let cipher = Aes256Gcm::new(&key.key);
         
@@ -140,9 +138,7 @@ impl CryptoManager {
             let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
             let ciphertext = cipher
                 .encrypt(&nonce, chunk)
-                .map_err(|e| StorageError::CryptoError {
-                    message: format!("Chunk encryption failed: {}", e),
-                })?;
+                .map_err(|e| StorageError::Encryption(format!("Chunk encryption failed: {}", e)))?;
             
             encrypted_chunks.push(ciphertext);
             chunk_nonces.push(nonce.to_vec());
@@ -155,7 +151,7 @@ impl CryptoManager {
             algorithm: EncryptionAlgorithm::Aes256Gcm,
             chunk_size,
             original_size: data.len(),
-            metadata: self.create_encryption_metadata(context),
+            metadata,
         };
 
         debug!(
@@ -182,9 +178,7 @@ impl CryptoManager {
             let nonce = Nonce::from_slice(nonce_bytes);
             let plaintext = cipher
                 .decrypt(nonce, chunk.as_ref())
-                .map_err(|e| StorageError::CryptoError {
-                    message: format!("Chunk decryption failed: {}", e),
-                })?;
+                .map_err(|e| StorageError::Encryption(format!("Chunk decryption failed: {}", e)))?;
             
             decrypted_data.extend_from_slice(&plaintext);
         }
@@ -209,9 +203,7 @@ impl CryptoManager {
             Some(key) => key,
             None => &self.rsa_keypair
                 .as_ref()
-                .ok_or_else(|| StorageError::CryptoError {
-                    message: "RSA keypair not available".to_string(),
-                })?
+                .ok_or_else(|| StorageError::Encryption("RSA keypair not available".to_string()))?
                 .public_key,
         };
 
@@ -220,9 +212,7 @@ impl CryptoManager {
         
         let encrypted = key_to_use
             .encrypt(&mut rng, padding, data)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("RSA encryption failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("RSA encryption failed: {}", e)))?;
 
         debug!("Data encrypted with RSA");
         Ok(encrypted)
@@ -233,17 +223,13 @@ impl CryptoManager {
     pub async fn decrypt_with_rsa(&self, encrypted_data: &[u8]) -> StorageResult<Vec<u8>> {
         let keypair = self.rsa_keypair
             .as_ref()
-            .ok_or_else(|| StorageError::CryptoError {
-                message: "RSA keypair not available".to_string(),
-            })?;
+            .ok_or_else(|| StorageError::Encryption("RSA keypair not available".to_string()))?;
 
         let padding = Oaep::new::<Sha256>();
         
         let decrypted = keypair.private_key
             .decrypt(padding, encrypted_data)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("RSA decryption failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("RSA decryption failed: {}", e)))?;
 
         debug!("Data decrypted with RSA");
         Ok(decrypted)
@@ -281,21 +267,15 @@ impl CryptoManager {
     ) -> StorageResult<DerivedKey> {
         let argon2 = Argon2::default();
         let salt_string = SaltString::encode_b64(salt)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Salt encoding failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Salt encoding failed: {}", e)))?;
 
         let password_hash = argon2
             .hash_password(password.as_bytes(), &salt_string)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Password hashing failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Password hashing failed: {}", e)))?;
 
-        let key_bytes = password_hash.hash
-            .ok_or_else(|| StorageError::CryptoError {
-                message: "Hash extraction failed".to_string(),
-            })?
-            .as_bytes();
+        let hash_output = password_hash.hash
+            .ok_or_else(|| StorageError::Encryption("Hash extraction failed".to_string()))?;
+        let key_bytes = hash_output.as_bytes();
 
         // Ensure we have exactly 32 bytes for AES-256
         let mut key_array = [0u8; 32];
@@ -348,9 +328,7 @@ impl CryptoManager {
         self.rsa_keypair
             .as_ref()
             .map(|kp| &kp.public_key)
-            .ok_or_else(|| StorageError::CryptoError {
-                message: "RSA keypair not available".to_string(),
-            })
+            .ok_or_else(|| StorageError::Encryption("RSA keypair not available".to_string()))
     }
 
     /// Export encrypted backup of keys
@@ -365,9 +343,7 @@ impl CryptoManager {
         };
 
         let serialized = serde_json::to_vec(&backup_data)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Backup serialization failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Backup serialization failed: {}", e)))?;
 
         // Encrypt backup with provided password
         let salt = Self::generate_random_bytes(16);
@@ -378,9 +354,7 @@ impl CryptoManager {
         
         let encrypted_backup = cipher
             .encrypt(&nonce, serialized.as_ref())
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Backup encryption failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Backup encryption failed: {}", e)))?;
 
         // Combine salt, nonce, and encrypted data
         let mut result = Vec::new();
@@ -409,9 +383,7 @@ impl CryptoManager {
         if let Some(key) = self.key_cache.get(key_id) {
             Ok(key)
         } else {
-            Err(StorageError::CryptoError {
-                message: format!("Key not found: {}", key_id),
-            })
+            Err(StorageError::Encryption(format!("Key not found: {}", key_id)))
         }
     }
 
@@ -469,21 +441,15 @@ impl MasterKey {
         let argon2 = Argon2::default();
         
         let salt_string = SaltString::encode_b64(salt)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Salt encoding failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Salt encoding failed: {}", e)))?;
 
         let password_hash = argon2
             .hash_password(password.as_bytes(), &salt_string)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("Password hashing failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("Password hashing failed: {}", e)))?;
 
-        let hash_bytes = password_hash.hash
-            .ok_or_else(|| StorageError::CryptoError {
-                message: "Hash extraction failed".to_string(),
-            })?
-            .as_bytes();
+        let hash_output = password_hash.hash
+            .ok_or_else(|| StorageError::Encryption("Hash extraction failed".to_string()))?;
+        let hash_bytes = hash_output.as_bytes();
 
         let mut key = [0u8; 32];
         let copy_len = hash_bytes.len().min(32);
@@ -562,9 +528,7 @@ impl RsaKeyPair {
     fn generate(key_size: usize) -> StorageResult<Self> {
         let mut rng = RandOsRng;
         let private_key = RsaPrivateKey::new(&mut rng, key_size)
-            .map_err(|e| StorageError::CryptoError {
-                message: format!("RSA key generation failed: {}", e),
-            })?;
+            .map_err(|e| StorageError::Encryption(format!("RSA key generation failed: {}", e)))?;
         
         let public_key = RsaPublicKey::from(&private_key);
         

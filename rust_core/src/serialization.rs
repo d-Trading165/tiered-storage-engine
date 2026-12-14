@@ -144,8 +144,8 @@ impl Serializer {
         let format = format.unwrap_or(self.default_format);
         
         // For efficient batch serialization, we'll create a container
-        let container = BatchContainer {
-            items: items,
+        let container = BatchContainerRef {
+            items,
             format,
             count: items.len(),
         };
@@ -299,6 +299,15 @@ impl std::fmt::Display for SerializationFormat {
 #[derive(Serialize, Deserialize)]
 struct BatchContainer<T> {
     items: Vec<T>,
+    format: SerializationFormat,
+    count: usize,
+}
+
+/// Borrowed twin of `BatchContainer`, so a batch can be written without cloning it.
+/// Field order must match `BatchContainer`: the two share one wire format.
+#[derive(Serialize)]
+struct BatchContainerRef<'a, T> {
+    items: &'a [T],
     format: SerializationFormat,
     count: usize,
 }

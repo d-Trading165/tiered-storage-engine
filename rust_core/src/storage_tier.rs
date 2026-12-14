@@ -153,7 +153,7 @@ impl TierManager {
         // Sort by priority (higher priority first)
         self.pending_moves.sort_by(|a, b| b.priority.cmp(&a.priority));
         
-        for move_op in self.pending_moves.drain(..) {
+        for move_op in std::mem::take(&mut self.pending_moves) {
             match self.execute_tier_move(&move_op).await {
                 Ok(_) => {
                     processed += 1;
@@ -397,7 +397,7 @@ impl TierManager {
     }
 
     fn calculate_move_priority(&self, record: &FileRecord, target_tier: StorageTier) -> u32 {
-        let mut priority = 100;
+        let mut priority: u32 = 100;
 
         // Higher priority for frequently accessed files moving to hot storage
         if target_tier == StorageTier::Hot && record.access_count > 50 {
@@ -516,7 +516,7 @@ pub enum TierMoveReason {
 }
 
 /// Tier statistics
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct TierStatistics {
     pub file_count: u64,
     pub used_space: u64,
@@ -525,7 +525,7 @@ pub struct TierStatistics {
 }
 
 /// Overall tier manager statistics
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct TierManagerStats {
     pub tier_stats: HashMap<StorageTier, TierStatistics>,
     pub pending_moves: usize,

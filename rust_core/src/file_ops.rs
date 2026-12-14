@@ -83,7 +83,7 @@ impl FileOperations {
         );
         
         // Set additional properties
-        record.mime_type = self.detect_mime_type(relative_path, data);
+        record.mime_type = Some(self.detect_mime_type(relative_path, data));
         record.metadata = metadata;
         record.is_compressed = self.should_compress(data.len(), relative_path);
 
@@ -394,7 +394,7 @@ impl FileOperations {
 
     /// Retrieve file by UUID (for Python bindings)
     #[instrument(skip(self))]
-    pub async fn retrieve_file(&self, file_id: Uuid) -> StorageResult<Vec<u8>> {
+    pub async fn retrieve_file_by_id(&self, file_id: Uuid) -> StorageResult<Vec<u8>> {
         // In a full implementation, this would query a database to get the FileRecord
         // For now, this is a placeholder that searches through storage directories
         todo!("Implement file retrieval by UUID - requires database integration")
@@ -402,7 +402,7 @@ impl FileOperations {
 
     /// Delete file by UUID (for Python bindings)  
     #[instrument(skip(self))]
-    pub async fn delete_file(&self, file_id: Uuid) -> StorageResult<()> {
+    pub async fn delete_file_by_id(&self, file_id: Uuid) -> StorageResult<()> {
         // In a full implementation, this would query a database to get the FileRecord
         // For now, this is a placeholder
         todo!("Implement file deletion by UUID - requires database integration")

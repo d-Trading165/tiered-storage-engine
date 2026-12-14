@@ -135,7 +135,7 @@ impl<'a> OperationTracker<'a> {
             &self.operation,
             duration,
             true,
-            self.metadata,
+            std::mem::take(&mut self.metadata),
         );
     }
     
@@ -144,7 +144,7 @@ impl<'a> OperationTracker<'a> {
         self.completed = true;
         let duration = self.start_time.elapsed();
         
-        let mut metadata = self.metadata;
+        let mut metadata = std::mem::take(&mut self.metadata);
         if let serde_json::Value::Object(ref mut map) = metadata {
             map.insert("error".to_string(), serde_json::Value::String(error.to_string()));
         } else {
@@ -223,11 +223,11 @@ pub fn get_monitor() -> Option<Arc<RustPerformanceMonitor>> {
 #[macro_export]
 macro_rules! track_performance {
     ($component:expr, $operation:expr, $code:block) => {{
-        let _tracker = if let Some(monitor) = $crate::monitoring::get_monitor() {
-            Some(monitor.start_operation($component, $operation))
-        } else {
-            None
-        };
+        // Keep the monitor alive for as long as the tracker that borrows it.
+        let _monitor = $crate::monitoring::get_monitor();
+        let _tracker = _monitor
+            .as_ref()
+            .map(|monitor| monitor.start_operation($component, $operation));
         
         let result = $code;
         
@@ -239,11 +239,10 @@ macro_rules! track_performance {
     }};
     
     ($component:expr, $operation:expr, $metadata:expr, $code:block) => {{
-        let _tracker = if let Some(monitor) = $crate::monitoring::get_monitor() {
-            Some(monitor.start_operation($component, $operation).with_metadata($metadata))
-        } else {
-            None
-        };
+        let _monitor = $crate::monitoring::get_monitor();
+        let _tracker = _monitor
+            .as_ref()
+            .map(|monitor| monitor.start_operation($component, $operation).with_metadata($metadata));
         
         let result = $code;
         
@@ -259,13 +258,13 @@ macro_rules! track_performance {
 #[macro_export]
 macro_rules! track_performance_async {
     ($component:expr, $operation:expr, $code:block) => {{
-        let _tracker = if let Some(monitor) = $crate::monitoring::get_monitor() {
-            Some(monitor.start_operation($component, $operation))
-        } else {
-            None
-        };
+        // Keep the monitor alive for as long as the tracker that borrows it.
+        let _monitor = $crate::monitoring::get_monitor();
+        let _tracker = _monitor
+            .as_ref()
+            .map(|monitor| monitor.start_operation($component, $operation));
         
-        let result = $code.await;
+        let result = (async $code).await;
         
         if let Some(tracker) = _tracker {
             tracker.complete();

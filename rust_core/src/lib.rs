@@ -16,7 +16,7 @@ pub use error::{StorageError, StorageResult};
 pub use file_ops::FileOperations;
 pub use serialization::{Serializer, SerializationFormat};
 pub use storage_tier::TierManager;
-pub use backup::{BackupManager, BackupOptions};
+pub use backup::BackupManager;
 pub use config::StorageConfig;
 pub use types::{StorageTier, FileRecord, FileQuery, FileSortField};
 
@@ -162,7 +162,7 @@ impl StorageEngine {
         let tier_manager = self.tier_manager.read().await;
         let tier_stats = tier_manager.get_statistics().await?;
         
-        let backup_stats = self.backup_manager.get_statistics().await?;
+        let backup_stats = self.backup_manager.get_backup_statistics().await?;
         
         Ok(serde_json::json!({
             "tiers": tier_stats,

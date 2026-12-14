@@ -67,7 +67,7 @@ impl PyStorageEngine {
             .map_err(|e| PyException::new_err(format!("Invalid UUID: {}", e)))?;
 
         let data = self.runtime.block_on(async {
-            self.engine.file_ops().retrieve_file(uuid).await
+            self.engine.file_ops().retrieve_file_by_id(uuid).await
         }).map_err(|e| PyException::new_err(format!("Retrieve failed: {}", e)))?;
 
         Python::with_gil(|py| {
@@ -81,7 +81,7 @@ impl PyStorageEngine {
             .map_err(|e| PyException::new_err(format!("Invalid UUID: {}", e)))?;
 
         self.runtime.block_on(async {
-            self.engine.file_ops().delete_file(uuid).await
+            self.engine.file_ops().delete_file_by_id(uuid).await
         }).map_err(|e| PyException::new_err(format!("Delete failed: {}", e)))
     }
 

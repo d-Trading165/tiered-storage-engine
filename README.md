@@ -10,9 +10,10 @@ interface, so the Python implementation serves as both a fallback and a
 readable reference for what the Rust extension does.
 
 About 3,800 lines of Python and 5,700 lines of Rust, plus 950 lines of tests.
-The Python backend is the one that is built and tested; the Rust core is
-published as source and has never been compiled here. See
-[Current state](#current-state) before reading any claim about it.
+The Python backend is the one that is built and tested. The Rust core compiles
+and passes its own unit tests, but its PyO3 bindings do not build yet, so it has
+never run behind this interface. See [Current state](#current-state) before
+reading any claim about it.
 
 ## Why it exists
 
@@ -235,8 +236,10 @@ codec's round trip and reported metrics, tier prediction and migration
 planning, backend selection and engine memoisation, and the full HTTP surface
 via `TestClient`.
 
-No test exercises the Rust backend — it is not compiled, so there is nothing to
-exercise. The backend-resolution tests read the Rust source as text.
+No Python test exercises the Rust backend — its extension module is not built,
+so there is nothing to exercise. The backend-resolution tests read the Rust
+source as text. The Rust core has four unit tests of its own (`cargo test`), all
+in `monitoring.rs`.
 
 Tests run entirely in `tmp_path` — nothing writes to a real storage directory.
 
@@ -292,12 +295,18 @@ control plane uses them, but nothing pins their behaviour — treat them as the 
 trustworthy code here. `StorageStats.compression_ratio` in `storage_manager.py` is
 also mislabelled: it reports the *fraction of files compressed*, not a size ratio.
 
-**Written but not verified.** The Rust core (`rust_core/`, ~5,700 lines:
-compression, AES-256-GCM crypto, backup, serialization, PyO3 bindings). It has
-not been compiled — no native linker was available on the machine used to
-prepare this repository, and `cargo check` aborted inside third-party build
-scripts before reaching any first-party code. It is published as source, and no
-claim is made that it compiles, passes tests, or performs any particular way.
+**Compiles; not integrated.** The Rust core (`rust_core/`, ~5,700 lines:
+compression, AES-256-GCM crypto, backup, serialization, PyO3 bindings). It was
+first published without ever having been compiled: no native linker was
+available on the machine used to prepare this repository. In December 2026 it
+went through the compiler for the first time (Rust 1.100,
+`x86_64-pc-windows-gnu`). The first `cargo check` reported 98 errors: error
+variants and config fields that had drifted apart between modules, crate
+features the source relied on but the manifest never enabled, and a handful of
+borrow-checker faults. With those fixed, `cargo build` and `cargo test` pass on
+default features (four unit tests). The `python-bindings` feature still fails
+to compile (16 errors against the PyO3 0.19 API), so the extension has never
+been loaded from Python, and no claim is made about how the core performs.
 Two functions in `file_ops.rs` (retrieve and delete by UUID) are explicit
 `todo!()` stubs pending a metadata index, and the Parquet paths in
 `serialization.rs` are unimplemented.
