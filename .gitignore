@@ -3,6 +3,8 @@ __pycache__/
 *.py[cod]
 *.so
 *.pyd
+# Build stamp written next to the extension by scripts/build_rust_extension.py
+rust_storage_core.build.json
 .Python
 build/
 dist/

@@ -14,9 +14,12 @@ pub struct TierManager {
 }
 
 impl TierManager {
-    /// Create new tier manager
-    pub async fn new(config: Arc<StorageConfig>) -> StorageResult<Self> {
-        let file_ops = Arc::new(FileOperations::new(config.clone()));
+    /// Create new tier manager over the engine's `FileOperations`.
+    ///
+    /// It used to construct a second `FileOperations` of its own; now that file
+    /// operations keep an index of records, the store path and the lookup path
+    /// must share one, or objects stored here would be invisible to lookups.
+    pub async fn new(config: Arc<StorageConfig>, file_ops: Arc<FileOperations>) -> StorageResult<Self> {
         
         Ok(Self {
             config,
@@ -55,20 +58,25 @@ impl TierManager {
         metadata: Option<serde_json::Value>,
     ) -> StorageResult<FileRecord> {
         // Determine optimal tier based on file characteristics
-        let target_tier = self.determine_optimal_tier(data.len(), relative_path, &metadata);
+        let mut target_tier = self.determine_optimal_tier(data.len(), relative_path, &metadata)?;
         
         // Check if target tier has enough space
         if !self.has_sufficient_space(target_tier, data.len() as u64).await? {
-            // Try to free up space or use alternative tier
+            // Use an alternative tier. (This used to log "using X instead" and
+            // then store in the full tier anyway.)
             let alternative_tier = self.find_alternative_tier(target_tier, data.len() as u64).await?;
             warn!(
                 "Target tier {:?} full, using {:?} instead",
                 target_tier, alternative_tier
             );
+            target_tier = alternative_tier;
         }
         
-        // Store file using file operations
-        let mut record = self.file_ops.store_file(relative_path, data, metadata).await?;
+        // Store file using file operations, in the tier chosen above
+        let record = self
+            .file_ops
+            .store_file_in_tier(relative_path, data, metadata, target_tier)
+            .await?;
         
         // Update tier statistics
         self.update_tier_stats_after_store(&record).await?;
@@ -236,41 +244,14 @@ impl TierManager {
         file_size: usize,
         path: &std::path::Path,
         metadata: &Option<serde_json::Value>,
-    ) -> StorageTier {
-        // Large files go to cold storage
-        if file_size as u64 >= self.config.tiers.auto_tiering.large_file_threshold {
-            return StorageTier::Cold;
-        }
-
-        // Check metadata for hints
-        if let Some(meta) = metadata {
-            if let Some(access_freq) = meta.get("expected_access_frequency") {
-                if let Some(freq_str) = access_freq.as_str() {
-                    match freq_str {
-                        "high" => return StorageTier::Hot,
-                        "medium" => return StorageTier::Warm,
-                        "low" => return StorageTier::Cold,
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        // Check file extension patterns
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            match ext.to_lowercase().as_str() {
-                // Configuration and frequently accessed files -> hot
-                "json" | "toml" | "yaml" | "txt" | "csv" | "log" => StorageTier::Hot,
-                // Media files -> warm
-                "jpg" | "jpeg" | "png" | "gif" | "webp" | "mp3" | "mp4" | "avi" => StorageTier::Warm,
-                // Archives and backups -> cold
-                "zip" | "tar" | "gz" | "bz2" | "7z" | "rar" | "bak" => StorageTier::Cold,
-                // Default to hot for unknown types
-                _ => StorageTier::Hot,
-            }
-        } else {
-            StorageTier::Hot
-        }
+    ) -> StorageResult<StorageTier> {
+        StorageTier::for_new_object(
+            file_size as u64,
+            path,
+            metadata.as_ref(),
+            self.config.tiers.auto_tiering.large_file_threshold,
+        )
+        .map_err(StorageError::Tier)
     }
 
     async fn has_sufficient_space(&self, tier: StorageTier, required_bytes: u64) -> StorageResult<bool> {
@@ -282,12 +263,12 @@ impl TierManager {
     }
 
     async fn get_available_space(&self, tier: StorageTier) -> StorageResult<u64> {
-        if let Some(stats) = self.tier_stats.get(&tier) {
-            let tier_config = self.get_tier_config(tier);
-            Ok(tier_config.max_size_bytes.saturating_sub(stats.used_space))
-        } else {
-            Ok(0)
-        }
+        // A tier with no statistics yet (the manager was never initialised, or
+        // nothing has been stored) is treated as empty, not as full: returning 0
+        // here made every store on an uninitialised manager fail with
+        // InsufficientSpace.
+        let used = self.tier_stats.get(&tier).map(|s| s.used_space).unwrap_or(0);
+        Ok(self.get_tier_config(tier).max_size_bytes.saturating_sub(used))
     }
 
     async fn find_alternative_tier(&self, preferred: StorageTier, required_bytes: u64) -> StorageResult<StorageTier> {

@@ -16,8 +16,10 @@ uuid = { version = "1.4", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 blake3 = "1.4"
 zstd = "0.12"
-pyo3 = { version = "0.19", features = ["extension-module"] }
-pythonize = "0.19"
+# generate-import-lib lets the x86_64-pc-windows-gnu toolchain link against
+# python3XX.dll without an MSVC import library; it does nothing on other targets.
+pyo3 = { version = "0.30", features = ["extension-module", "generate-import-lib"] }
+pythonize = "0.30"
 
 [profile.release]
 opt-level = 3

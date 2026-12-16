@@ -129,7 +129,9 @@ impl Default for AutoTieringConfig {
             enabled: true,
             check_interval_hours: 24,
             min_free_space_percent: 10.0,
-            large_file_threshold: 1024 * 1024 * 1024, // 1GB
+            // 100 MiB, the same cut-off the Python engine applies, so both
+            // backends place a given object in the same tier.
+            large_file_threshold: 100 * 1024 * 1024,
         }
     }
 }
@@ -581,6 +583,34 @@ pub enum SslMode {
 }
 
 impl StorageConfig {
+    /// Default configuration rooted at `base_path`.
+    ///
+    /// Every on-disk location the engine uses (the three tier directories, the
+    /// metadata sidecars and the local backup destination) is placed under
+    /// `base_path`, so an engine built for a temporary directory never writes
+    /// outside it. This is the layout the pure-Python engine uses too:
+    /// `<base>/hot`, `<base>/warm`, `<base>/cold`, `<base>/metadata`.
+    pub fn from_path(base_path: PathBuf) -> Result<Self, String> {
+        if base_path.as_os_str().is_empty() {
+            return Err("base_path must not be empty".to_string());
+        }
+
+        let mut config = Self::default();
+        config.tiers.hot.path = base_path.join("hot");
+        config.tiers.warm.path = base_path.join("warm");
+        config.tiers.cold.path = base_path.join("cold");
+        config.backup.destinations = vec![BackupDestination::Local {
+            path: base_path.join("backups"),
+        }];
+        config.base_path = base_path;
+        Ok(config)
+    }
+
+    /// Directory holding one JSON metadata sidecar per stored object.
+    pub fn metadata_path(&self) -> PathBuf {
+        self.base_path.join("metadata")
+    }
+
     /// Load configuration from file
     pub fn from_file<P: AsRef<std::path::Path>>(path: P) -> Result<Self, config::ConfigError> {
         let settings = config::Config::builder()

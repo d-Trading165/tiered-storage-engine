@@ -11,7 +11,7 @@ does not reproduce the input exactly. Nothing is simulated.
 
 | | |
 |---|---|
-| Backend | `python` (Rust extension not built — see [Rust core](#note-on-the-rust-core)) |
+| Backend | `python` (produced before the Rust extension was built — see [Rust core](#note-on-the-rust-core)) |
 | Python | 3.11.9 |
 | CPU | Intel64 Family 6 Model 142 (8 logical cores) |
 | OS | Windows 10 |
@@ -89,7 +89,12 @@ not recover it because the work is I/O-bound on the same disk.
 
 ## Note on the Rust core
 
-These results are from the pure-Python backend. The Rust core in `rust_core/`
-could not be compiled on the machine that produced them (no native linker
-available), so it has not been benchmarked. No performance claim is made for it
-anywhere in this repository.
+These results are from the pure-Python backend, on a different machine, before
+the Rust core had been compiled. The Rust core has since been built as an
+extension and measured against the Python engine on the same workloads; that
+comparison is in [`backend-comparison.md`](backend-comparison.md), and its
+reading is in the README under "Rust vs Python, measured".
+
+`benchmark_storage.py` uses whichever backend `storage_core` selects, so with the
+extension built it now measures Rust. To reproduce the Python figures above, run
+it with `TIERED_STORAGE_BACKEND=python`.

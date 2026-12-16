@@ -28,17 +28,28 @@ def storage_config(tmp_path: Path) -> Path:
     return config_path
 
 
+def python_engine_module():
+    """The pure-Python engine module, whether or not the extension is built.
+
+    ``import rust_storage_core`` gives the compiled extension once it has been
+    built next to the ``.py`` file, so tests of the Python engine must not rely
+    on that import. ``storage_core`` already knows how to find the Python module
+    in both situations.
+    """
+    import storage_core
+
+    return storage_core._python_backend_module()
+
+
 @pytest.fixture
 def engine(storage_config: Path):
-    """A fresh ``RustStorageCore`` instance isolated in a temp directory.
+    """A fresh pure-Python ``RustStorageCore`` isolated in a temp directory.
 
     Constructed directly rather than through ``get_storage_engine`` because that
     helper memoises a process-wide singleton, which would bleed state across
     tests.
     """
-    import rust_storage_core
-
-    return rust_storage_core.RustStorageCore(str(storage_config))
+    return python_engine_module().RustStorageCore(str(storage_config))
 
 
 @pytest.fixture

@@ -13,13 +13,24 @@ distinguish them, so they are told apart by the engine class each one exposes:
 the extension exports ``RustStorageEngine``, the ``.py`` module exports
 ``RustStorageCore``, and neither exports the other's name.
 
-Only the Python backend is exercised by the test suite. The Rust extension has
-not been compiled in this repository, so the Rust branch below is written
-against the PyO3 signatures in ``rust_core/src/python_bindings.rs`` but has
-never been run. ``tests/test_backend_resolution.py`` checks the two sides agree
-on the class name at the source level, which is as far as verification can go
-without a build.
+The extension is built in place, next to this file, by
+``scripts/build_rust_extension.py``; that is what makes it shadow the ``.py``
+module (an extension module wins over a source module in the same directory).
+
+Which backend an engine uses is decided by ``backend=`` on ``StorageEngine``,
+or the ``TIERED_STORAGE_BACKEND`` environment variable, or ``auto``:
+
+* ``auto``   -- Rust if the extension is importable, else Python. If the Rust
+  engine fails to construct, this falls back to Python with a warning.
+* ``rust``   -- Rust or an exception. Never falls back.
+* ``python`` -- the pure-Python engine, even when the extension is built.
+
+``engine.backend`` always says which one an instance actually got.
+``tests/test_backend_parity.py`` runs the same operations through both and
+compares the results.
 """
+
+import os
 
 import json
 import logging
@@ -41,6 +52,10 @@ RUST_ENGINE_ATTR = "RustStorageEngine"
 PYTHON_ENGINE_ATTR = "RustStorageCore"
 
 _rust_available = hasattr(rust_core, RUST_ENGINE_ATTR)
+
+#: Environment variable that selects the backend when ``backend=`` is not given.
+BACKEND_ENV_VAR = "TIERED_STORAGE_BACKEND"
+BACKEND_CHOICES = ("auto", "rust", "python")
 _backend = "rust" if _rust_available else "python"
 
 if _rust_available:
@@ -109,16 +124,35 @@ def _config_dict(config_path: Optional[str]) -> Dict[str, Any]:
     return config
 
 
+def _requested_backend(backend: Optional[str]) -> str:
+    """The backend asked for: the argument, else the environment, else auto."""
+    choice = (backend or os.environ.get(BACKEND_ENV_VAR) or "auto").strip().lower()
+    if choice not in BACKEND_CHOICES:
+        raise ValueError(
+            f"Unknown storage backend {choice!r}; expected one of {BACKEND_CHOICES}"
+        )
+    return choice
+
+
 class StorageEngine:
     """
-    Unified storage engine interface
-    Uses Rust implementation when available, Python fallback otherwise
+    Unified storage engine interface over the Rust and Python backends.
+
+    ``backend`` is ``"auto"`` (default), ``"rust"`` or ``"python"``; see the
+    module docstring. ``self.backend`` reports the one actually in use.
     """
 
-    def __init__(self, config_path: Optional[str] = None):
+    def __init__(self, config_path: Optional[str] = None, backend: Optional[str] = None):
         self.config_path = config_path
+        self.requested_backend = _requested_backend(backend)
 
-        if _rust_available:
+        if self.requested_backend == "rust" and not _rust_available:
+            raise RuntimeError(
+                "The Rust backend was requested but the rust_storage_core extension "
+                "is not built; run scripts/build_rust_extension.py"
+            )
+
+        if self.requested_backend in ("auto", "rust") and _rust_available:
             try:
                 # PyO3 exposes ``#[new]`` as the class constructor, so the engine
                 # is built by calling the class with a config dict -- not via a
@@ -130,6 +164,8 @@ class StorageEngine:
                 self.backend = "rust"
                 return
             except Exception as e:
+                if self.requested_backend == "rust":
+                    raise
                 logger.warning(
                     "Failed to initialize Rust engine, falling back to Python: %s", e
                 )
@@ -146,10 +182,7 @@ class StorageEngine:
     ) -> Dict[str, Any]:
         """Store file with automatic optimization and tiering"""
         try:
-            if self.is_rust:
-                return self._engine.store_file(relative_path, data, metadata or {})
-            else:
-                return self._engine.store_file(relative_path, data, metadata)
+            return self._engine.store_file(relative_path, data, metadata)
         except Exception as e:
             logger.error(f"Error storing file {relative_path}: {e}")
             raise
@@ -167,11 +200,7 @@ class StorageEngine:
     ) -> List[Dict[str, Any]]:
         """List files with optional filtering"""
         try:
-            if self.is_rust:
-                # Rust API might be different
-                return self._engine.list_files(tier, limit or 1000)
-            else:
-                return self._engine.list_files(tier, limit)
+            return self._engine.list_files(tier, limit)
         except Exception as e:
             logger.error(f"Error listing files: {e}")
             return []
@@ -265,13 +294,19 @@ class StorageEngine:
             "backend": self.backend,
             "rust_enabled": self.is_rust,
             "rust_available": _rust_available,
-            # No performance multiplier is reported: the Rust backend has never
-            # been compiled or benchmarked here, so any figure would be invented.
+            # What each backend's store/retrieve path actually does. No speed-up
+            # figure is reported here; measured numbers live in docs/, produced
+            # by benchmarks/compare_backends.py. Neither backend encrypts stored
+            # objects: the Rust core has an AES-256-GCM module, but its store
+            # path does not call it.
             "features": {
                 "compression": True,
-                "encryption": self.is_rust,  # Only available in Rust version
-                "parallel_processing": self.is_rust,
-                "hardware_acceleration": self.is_rust,
+                "compression_codecs": (
+                    ["zstd"] if self.is_rust else ["zlib", "lzma", "bz2"]
+                ),
+                "checksum": "blake3" if self.is_rust else "sha256",
+                "checksum_verified_on_read": self.is_rust,
+                "encryption_at_rest": False,
             },
         }
 

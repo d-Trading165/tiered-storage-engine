@@ -1,16 +1,17 @@
 """Tests for backend selection in ``storage_core``.
 
-The Rust extension is not compiled in this repository, so the Rust branch cannot
-be executed here. What *can* be checked without a toolchain is that the two
-sides still agree on the names and shapes they exchange -- the Python sentinel
-against the ``#[pyclass]`` the Rust bindings actually export, and the config
-mapping against the keys the PyO3 constructor actually reads. Those are the
-seams that silently rot when only one side is edited, and the class-name
-mismatch this file guards against is exactly the bug that made the Rust backend
-unreachable.
+These run with or without the Rust extension built. The source-level checks
+compare the Python sentinel against the ``#[pyclass]`` the Rust bindings export,
+and the config mapping against the keys the PyO3 constructor reads -- the seams
+that silently rot when only one side is edited, and where the class-name
+mismatch that once made the Rust backend unreachable lived. They need no
+toolchain, so they still guard the seam on a machine that cannot build Rust.
 
-The rest of the file covers the parts that do run: the Python fallback and the
-memoisation rule on the module-level engine.
+When the extension *is* built, ``tests/test_backend_parity.py`` executes the
+Rust branch for real and compares it with the Python engine.
+
+The rest of the file covers backend resolution at runtime and the memoisation
+rule on the module-level engine.
 """
 
 import json
@@ -55,7 +56,7 @@ def bindings_source() -> str:
 def test_sentinel_matches_the_class_the_rust_bindings_export(bindings_source):
     """``_rust_available`` keys off a name the extension really registers."""
     match = re.search(
-        r'#\[pyclass\(name\s*=\s*"([^"]+)"\)\]\s*pub struct PyStorageEngine',
+        r'#\[pyclass\([^)]*\bname\s*=\s*"([^"]+)"[^)]*\)\]\s*pub struct PyStorageEngine',
         bindings_source,
     )
     assert match, "Could not find the #[pyclass] attribute on PyStorageEngine"
@@ -103,8 +104,11 @@ def test_config_dict_supplies_the_keys_the_rust_constructor_reads(bindings_sourc
 
 
 def test_the_rust_constructor_takes_a_dict_not_a_path(bindings_source):
-    """``#[new]`` accepts &PyDict, so the facade must not pass a path string."""
-    assert re.search(r"#\[new\]\s*fn new\(\s*config_dict:\s*&PyDict", bindings_source)
+    """``#[new]`` accepts a dict, so the facade must not pass a path string."""
+    assert re.search(
+        r"#\[new\]\s*fn new\(\s*config_dict:\s*&(?:Bound<'_,\s*)?PyDict",
+        bindings_source,
+    )
 
 
 def test_the_python_module_does_not_answer_to_the_rust_sentinel():
@@ -236,7 +240,7 @@ def test_the_memoisation_key_tracks_the_config_it_was_built_with(
 
 def test_the_two_engine_layers_memoise_on_the_same_rule(clean_global_engine, tmp_path):
     """The facade and the Python backend agree, so neither is the odd one out."""
-    import rust_storage_core
+    rust_storage_core = storage_core._python_backend_module()
 
     one = _write_config(tmp_path / "one.json", tmp_path / "store_one")
     two = _write_config(tmp_path / "two.json", tmp_path / "store_two")

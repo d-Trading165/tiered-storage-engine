@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 /// Storage tier enum for file organization
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")] // "hot" / "warm" / "cold", as the Python engine writes them
 pub enum StorageTier {
     /// High-performance storage for frequently accessed files
     Hot,
@@ -36,6 +37,63 @@ impl StorageTier {
     /// Get all available tiers
     pub fn all() -> Vec<StorageTier> {
         vec![StorageTier::Hot, StorageTier::Warm, StorageTier::Cold]
+    }
+
+    /// Tier a new object is placed in, by the same rules the Python engine
+    /// applies in `RustStorageCore._determine_tier`, in the same order:
+    ///
+    /// 1. larger than `large_file_threshold` bytes -> cold;
+    /// 2. an explicit `metadata["tier"]` hint, which must name a real tier;
+    /// 3. (Rust only) a `metadata["expected_access_frequency"]` hint;
+    /// 4. the file extension; anything unrecognised -> hot.
+    ///
+    /// Before this was shared, the tier manager and `FileOperations` each had
+    /// their own extension table, they disagreed (`.png` was warm in one and hot
+    /// in the other), and the one that decided the placement ignored the
+    /// metadata hint the Python engine honours.
+    pub fn for_new_object(
+        file_size: u64,
+        path: &std::path::Path,
+        metadata: Option<&serde_json::Value>,
+        large_file_threshold: u64,
+    ) -> Result<Self, String> {
+        if file_size > large_file_threshold {
+            return Ok(StorageTier::Cold);
+        }
+
+        if let Some(meta) = metadata {
+            if let Some(hint) = meta.get("tier") {
+                let hint = hint
+                    .as_str()
+                    .ok_or_else(|| format!("Invalid storage tier: {}", hint))?;
+                return StorageTier::from_str(hint);
+            }
+            if let Some(freq) = meta.get("expected_access_frequency").and_then(|v| v.as_str()) {
+                match freq {
+                    "high" => return Ok(StorageTier::Hot),
+                    "medium" => return Ok(StorageTier::Warm),
+                    "low" => return Ok(StorageTier::Cold),
+                    _ => {}
+                }
+            }
+        }
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .unwrap_or_default();
+
+        Ok(match ext.as_str() {
+            // Frequently accessed file types -> hot
+            "json" | "toml" | "yaml" | "txt" | "csv" | "log" => StorageTier::Hot,
+            // Media files -> warm
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "mp3" | "mp4" | "avi" => StorageTier::Warm,
+            // Archives and backups -> cold
+            "zip" | "tar" | "gz" | "bz2" | "7z" | "rar" | "bak" => StorageTier::Cold,
+            // Default to hot for unknown types
+            _ => StorageTier::Hot,
+        })
     }
 
     /// Get tier priority (higher number = higher priority)
@@ -465,5 +523,49 @@ impl FileQuery {
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    const THRESHOLD: u64 = 100 * 1024 * 1024;
+
+    fn place(size: u64, path: &str, meta: Option<serde_json::Value>) -> Result<StorageTier, String> {
+        StorageTier::for_new_object(size, Path::new(path), meta.as_ref(), THRESHOLD)
+    }
+
+    #[test]
+    fn extension_rules_match_the_python_engine() {
+        assert_eq!(place(10, "a.json", None), Ok(StorageTier::Hot));
+        assert_eq!(place(10, "a.LOG", None), Ok(StorageTier::Hot));
+        assert_eq!(place(10, "a.png", None), Ok(StorageTier::Warm));
+        assert_eq!(place(10, "a.tar.gz", None), Ok(StorageTier::Cold));
+        assert_eq!(place(10, "a.bak", None), Ok(StorageTier::Cold));
+        assert_eq!(place(10, "a.xyz", None), Ok(StorageTier::Hot));
+        assert_eq!(place(10, "no_extension", None), Ok(StorageTier::Hot));
+    }
+
+    #[test]
+    fn size_beats_the_hint_and_the_hint_beats_the_extension() {
+        let hint = serde_json::json!({"tier": "warm"});
+        assert_eq!(place(THRESHOLD + 1, "a.json", Some(hint.clone())), Ok(StorageTier::Cold));
+        assert_eq!(place(THRESHOLD, "a.json", None), Ok(StorageTier::Hot));
+        assert_eq!(place(10, "a.json", Some(hint)), Ok(StorageTier::Warm));
+        assert_eq!(place(10, "a.json", Some(serde_json::json!({"tier": "COLD"}))), Ok(StorageTier::Cold));
+    }
+
+    #[test]
+    fn an_invalid_tier_hint_is_an_error() {
+        assert!(place(10, "a.json", Some(serde_json::json!({"tier": "lukewarm"}))).is_err());
+        assert!(place(10, "a.json", Some(serde_json::json!({"tier": 3}))).is_err());
+    }
+
+    #[test]
+    fn tiers_serialise_in_lowercase() {
+        assert_eq!(serde_json::to_string(&StorageTier::Warm).unwrap(), "\"warm\"");
+        assert_eq!(serde_json::from_str::<StorageTier>("\"cold\"").unwrap(), StorageTier::Cold);
     }
 }

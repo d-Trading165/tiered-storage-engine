@@ -67,7 +67,7 @@ csv = "1.2"
 bytesize = "1.3"
 
 # Python bindings helpers
-pythonize = { version = "0.19", optional = true }
+pythonize = { workspace = true, optional = true }
 
 # CPU core detection
 num_cpus = "1.16"

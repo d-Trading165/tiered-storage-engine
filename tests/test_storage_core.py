@@ -141,7 +141,9 @@ def test_batch_store_writes_every_file(engine):
 
 
 def test_records_are_reloaded_from_metadata_on_restart(storage_config, sample_payload):
-    import rust_storage_core
+    from conftest import python_engine_module
+
+    rust_storage_core = python_engine_module()
 
     first = rust_storage_core.RustStorageCore(str(storage_config))
     record = first.store_file("data/rows.json", sample_payload)

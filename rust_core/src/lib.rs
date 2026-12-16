@@ -43,7 +43,7 @@ impl StorageEngine {
         
         let config = Arc::new(config);
         let file_ops = Arc::new(FileOperations::new(config.clone()));
-        let tier_manager = Arc::new(RwLock::new(TierManager::new(config.clone()).await?));
+        let tier_manager = Arc::new(RwLock::new(TierManager::new(config.clone(), file_ops.clone()).await?));
         let backup_manager = Arc::new(BackupManager::new(config.clone()).await?);
         
         // Initialize crypto manager if encryption is enabled

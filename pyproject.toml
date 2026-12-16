@@ -83,12 +83,11 @@ py-modules = [
 [tool.setuptools.packages.find]
 include = ["control_plane*", "monitoring*"]
 
-# Used only when building the optional Rust extension:
-#   maturin develop --manifest-path rust_core/Cargo.toml --features python-bindings
-[tool.maturin]
-module-name = "rust_storage_core"
-manifest-path = "rust_core/Cargo.toml"
-features = ["python-bindings"]
+# The optional Rust extension is built with `python scripts/build_rust_extension.py`,
+# which places it next to storage_core.py. `maturin develop` is not used: it
+# installs into site-packages, and whenever the repository root is ahead of
+# site-packages on sys.path (running from the root, and in the test suite)
+# rust_storage_core.py shadows the installed extension.
 
 [tool.black]
 line-length = 88
